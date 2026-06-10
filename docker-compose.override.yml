@@ -1,0 +1,46 @@
+# Overlay for Docker Desktop on macOS / Windows.
+#
+# Problem: Docker Desktop uses bridge networking. Browser requests reach the
+# daemon via the bridge gateway (172.x.x.x), not loopback. The daemon's
+# bearer-token middleware rejects them because the remote address is not
+# 127.0.0.1.
+#
+# Solution: A Caddy reverse proxy that shares the daemon container's network
+# namespace (network_mode: container:open-design). Caddy connects to the daemon
+# on 127.0.0.1:7456 — a true loopback hop — so the daemon sees the request as
+# a local connection and skips the bearer check. The browser continues to reach
+# the app at http://localhost:7456.
+#
+# Port layout (with OPEN_DESIGN_PORT=17456 in .env):
+#   127.0.0.1:17456 → daemon (direct access, for debugging)
+#   127.0.0.1:7456  → Caddy → daemon via loopback (primary user-facing port)
+#
+# requireLocalDaemonRequest routes (live-artifacts, oauth-launch, shutdown, …)
+# also work because the loopback hop satisfies their peer-address check.
+
+services:
+  open-design:
+    # Expose port 80 on the daemon's network stack so Caddy (which shares this
+    # network namespace) can be reached from the host on port 7456.
+    ports:
+      - "127.0.0.1:7456:80"
+    environment:
+      # OD_WEB_PORT must stay at 7456 (the user-facing Caddy port) regardless
+      # of OPEN_DESIGN_PORT, so origin validation and MCP deep links stay correct.
+      OD_WEB_PORT: "7456"
+
+  od-proxy:
+    image: caddy:2-alpine
+    container_name: open-design-proxy
+    # Share the daemon's entire network namespace: Caddy sees 127.0.0.1 as the
+    # daemon's own loopback, and the host port mapping above (port 80) is used.
+    network_mode: "container:open-design"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    tmpfs:
+      - /data
+      - /config
+    depends_on:
+      - open-design
+    restart: always
+    mem_limit: 32m

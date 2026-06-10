@@ -1,0 +1,12 @@
+{
+	# Disable Caddy's admin API to avoid binding port 2019 inside the shared
+	# network namespace.
+	admin off
+}
+
+:80 {
+	reverse_proxy 127.0.0.1:7456 {
+		# Flush immediately so SSE (streaming AI responses) works correctly.
+		flush_interval -1
+	}
+}
