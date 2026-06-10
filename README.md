@@ -141,31 +141,67 @@ COLIMA_BUILD_SWAP_CLEANUP_FORCE=1 COLIMA_BUILD_SWAPFILE=/custom-swapfile deploy/
 custom `COLIMA_BUILD_SWAPFILE`, cleanup refuses to remove it unless
 `COLIMA_BUILD_SWAP_CLEANUP_FORCE=1` is also set.
 
-### Docker Desktop on macOS
+### Docker Desktop on macOS and Windows
 
-When running Docker Compose on macOS with `OD_API_TOKEN` enabled, Docker Desktop bridge networking may cause the daemon to see API requests as non-loopback peers. In that case, the web UI can fail with:
+Docker Desktop uses bridge networking on both macOS and Windows. This causes the
+daemon to see browser API requests as coming from the bridge gateway (`172.x.x.x`)
+rather than loopback, which triggers the bearer-token guard:
 
 `Authorization: Bearer <OD_API_TOKEN> required`
 
-Workaround:
+#### Recommended fix — Caddy overlay (works on macOS and Windows)
+
+The repository ships `docker-compose.override.yml` and `Caddyfile` in this
+folder. Docker Compose picks them up automatically — no extra flags needed.
+
+The overlay adds a Caddy reverse proxy that shares the daemon container's
+network namespace. Caddy reaches the daemon on `127.0.0.1:7456` (a true
+loopback hop), so the daemon treats every browser request as local and skips
+the bearer check. Port layout with the overlay:
+
+| Host address | Destination |
+|---|---|
+| `127.0.0.1:7456` | Caddy → daemon via loopback (primary) |
+| `127.0.0.1:17456` | daemon directly (requires bearer token) |
+
+Before starting, set `OPEN_DESIGN_PORT=17456` in your `.env` to free up
+port 7456 for Caddy:
+
+```bash
+# In deploy/.env — change the default 7456 to 17456
+OPEN_DESIGN_PORT=17456
+```
+
+Then start as usual:
+
+```bash
+docker compose down
+docker compose up -d --no-build
+# open http://localhost:7456
+```
+
+#### Alternative fix for macOS — host networking
+
+`network_mode: host` works on Linux and macOS (requires "Enable host networking"
+in Docker Desktop settings). It does **not** work on Windows.
 
 1. Enable host networking in Docker Desktop:
    `Docker Desktop → Settings → Resources → Network → Enable host networking → Apply and restart`
 
-2. Use a local override to docker-compose.yml:
+2. Create a local override file:
 
    ```yaml
+   # docker-compose.host.yml
    services:
      open-design:
        network_mode: host
        ports: []
    ```
 
-3. Recreate the container:
+3. Start with the override:
 
    ```bash
-   docker compose down
-   docker compose up -d --force-recreate
+   docker compose -f docker-compose.yml -f docker-compose.host.yml up -d --no-build
    ```
 
 4. Verify:
